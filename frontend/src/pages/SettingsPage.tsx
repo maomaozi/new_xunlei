@@ -284,7 +284,7 @@ function DrivePanel() {
           <Field name="default_view" label="默认视图">
             <OptionSelect title="默认视图" options={[{ value: 'list', label: '列表' }, { value: 'grid', label: '网格' }]} />
           </Field>
-          <Field name="sort_by" label="排序方式">
+          <Field name="sort_by" label="排序方式" desc="默认按修改时间降序，最新的在最上面">
             <OptionSelect title="排序方式"
               options={[
                 { value: 'name', label: '名称' },

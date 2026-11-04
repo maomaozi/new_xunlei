@@ -63,6 +63,18 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE runner_tasks ADD COLUMN retired_record TEXT NOT NULL DEFAULT '';
     """,
+    # Move the previous drive ordering defaults to newest first; keep custom sort choices.
+    """
+    UPDATE settings
+    SET value = json_set(value,
+        '$.drive.sort_by', 'modified_time',
+        '$.drive.sort_order', 'desc',
+        '$.drive.folders_first', json('false'))
+    WHERE key = 'app'
+        AND COALESCE(json_extract(value, '$.drive.sort_by'), 'name') = 'name'
+        AND COALESCE(json_extract(value, '$.drive.sort_order'), 'asc') = 'asc'
+        AND COALESCE(json_extract(value, '$.drive.folders_first'), 1) = 1;
+    """,
 ]
 
 

@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { downloadsApi, engineApi, type DownloadFilter, type LiveDownloads, type EngineSettings } from '../lib/api'
-import { filterDownloads, latestDownloadSnapshot } from '../lib/downloads'
+import { filterDownloads, latestDownloadSnapshot, sortDownloads } from '../lib/downloads'
 import { useAppSettings } from '../lib/settingsContext'
 
 export function useEngineStatus(live = false) {
@@ -27,7 +27,7 @@ function useDownloadSnapshot(enabled: boolean) {
     ? (settings.engine.task_poll_seconds ?? 10) * 1000 : (settings?.engine.live_poll_ms ?? 1000)
   return useQuery({
     queryKey: ['downloads'], queryFn: () => downloadsApi.list('all'), enabled,
-    retry: false, structuralSharing: latestDownloadSnapshot,
+    retry: false, structuralSharing: latestDownloadSnapshot, select: sortDownloads,
     refetchInterval: (query) => query.state.error ? Math.max(fast, 10000) : fast,
     staleTime: 300,
   })

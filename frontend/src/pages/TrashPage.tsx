@@ -13,6 +13,7 @@ import { useSelection } from '../hooks/useSelection'
 import { errorMessage, isAuthError, trashApi, type DriveFile } from '../lib/api'
 import { isFolder } from '../lib/files'
 import { formatBytes, formatRelative } from '../lib/format'
+import { newestFirst } from '../lib/sort'
 
 export default function TrashPage() {
   const { message, modal } = App.useApp()
@@ -26,7 +27,7 @@ export default function TrashPage() {
     initialPageParam: '',
     getNextPageParam: (last) => last.next_page_token || undefined,
   })
-  const files = useMemo(() => query.data?.pages.flatMap((p) => p.files) ?? [], [query.data])
+  const files = useMemo(() => newestFirst(query.data?.pages.flatMap((p) => p.files) ?? [], (file) => file.delete_time || file.modified_time), [query.data])
   const targets = files.filter((f) => selection.has(f.id))
 
   const refresh = () => {

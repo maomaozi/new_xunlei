@@ -8,6 +8,7 @@ import { Badge, Card, EmptyState, IconButton, ListSkeleton, PillButton } from '.
 import { useIsMobile } from '../hooks/useMediaQuery'
 import { eventsApi, isAuthError } from '../lib/api'
 import { formatRelative, formatTime } from '../lib/format'
+import { newestFirst } from '../lib/sort'
 
 export default function EventsPage() {
   const navigate = useNavigate()
@@ -18,7 +19,7 @@ export default function EventsPage() {
     initialPageParam: '',
     getNextPageParam: (last) => last.next_page_token || undefined,
   })
-  const events = query.data?.pages.flatMap((p) => p.events) ?? []
+  const events = newestFirst(query.data?.pages.flatMap((p) => p.events) ?? [], (event) => event.created_time)
 
   if (query.error && isAuthError(query.error)) {
     return (

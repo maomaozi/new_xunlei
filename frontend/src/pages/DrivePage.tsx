@@ -51,7 +51,7 @@ import { ActionBar, Chips, EmptyState, IconButton, ListSkeleton, PillButton, Sel
 import { useIsMobile } from '../hooks/useMediaQuery'
 import { downloadsApi, errorMessage, filesApi, isAuthError, transfersApi, type Category, type DriveFile } from '../lib/api'
 import { copyText } from '../lib/clipboard'
-import { isFolder, playable } from '../lib/files'
+import { isFolder, playable, sortFiles } from '../lib/files'
 import { formatBytes, formatTime } from '../lib/format'
 import { useAppSettings } from '../lib/settingsContext'
 import { uploadStore } from '../lib/uploads'
@@ -136,21 +136,7 @@ export default function DrivePage() {
     const all = listing.data?.pages.flatMap((page) => page.files) ?? []
     const keyword = filter.trim().toLowerCase()
     const visible = keyword ? all.filter((file) => file.name.toLowerCase().includes(keyword)) : all
-    if (!drive) return visible
-    const dir = drive.sort_order === 'asc' ? 1 : -1
-    return [...visible].sort((a, b) => {
-      if (drive.folders_first && isFolder(a) !== isFolder(b)) return isFolder(a) ? -1 : 1
-      switch (drive.sort_by) {
-        case 'size':
-          return (a.size - b.size) * dir
-        case 'modified_time':
-          return a.modified_time.localeCompare(b.modified_time) * dir
-        case 'created_time':
-          return a.created_time.localeCompare(b.created_time) * dir
-        default:
-          return a.name.localeCompare(b.name, 'zh-CN', { numeric: true }) * dir
-      }
-    })
+    return sortFiles(visible, drive)
   }, [listing.data, filter, drive])
 
   const selectedFiles = files.filter((file) => selected.has(file.id))
@@ -381,7 +367,7 @@ export default function DrivePage() {
 
   const sortMenu: MenuProps = {
     selectable: true,
-    selectedKeys: [drive?.sort_by ?? 'name', drive?.sort_order ?? 'asc', drive?.folders_first ? 'ff' : ''],
+    selectedKeys: [drive?.sort_by ?? 'modified_time', drive?.sort_order ?? 'desc', drive?.folders_first ? 'ff' : ''],
     items: [
       ...SORTS.map((s) => ({ key: s.key, label: s.label })),
       { type: 'divider' },
@@ -729,12 +715,12 @@ export default function DrivePage() {
         <div className="mb-2 px-3 text-[12px] text-ink-3">排序方式</div>
         <SheetGroup>
           {SORTS.map((sort) => (
-            <SheetAction key={sort.key} label={sort.label} active={(drive?.sort_by ?? 'name') === sort.key} onClick={() => void update('drive', { sort_by: sort.key })} />
+            <SheetAction key={sort.key} label={sort.label} active={(drive?.sort_by ?? 'modified_time') === sort.key} onClick={() => void update('drive', { sort_by: sort.key })} />
           ))}
         </SheetGroup>
         <SheetGroup>
-          <SheetAction label="升序" active={(drive?.sort_order ?? 'asc') === 'asc'} onClick={() => void update('drive', { sort_order: 'asc' })} />
-          <SheetAction label="降序" active={drive?.sort_order === 'desc'} onClick={() => void update('drive', { sort_order: 'desc' })} />
+          <SheetAction label="升序" active={drive?.sort_order === 'asc'} onClick={() => void update('drive', { sort_order: 'asc' })} />
+          <SheetAction label="降序" active={(drive?.sort_order ?? 'desc') === 'desc'} onClick={() => void update('drive', { sort_order: 'desc' })} />
           <SheetAction label="文件夹优先" active={Boolean(drive?.folders_first)} onClick={() => void update('drive', { folders_first: !drive?.folders_first })} />
         </SheetGroup>
         <div className="mb-2 px-3 text-[12px] text-ink-3">视图</div>

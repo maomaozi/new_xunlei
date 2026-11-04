@@ -32,6 +32,7 @@ import { useTransfers } from '../hooks/useTransfers'
 import { ENGINE_STATE } from '../lib/downloads'
 import { errorMessage, eventsApi, offlineApi, systemApi } from '../lib/api'
 import { formatBytes, formatRelative, formatSpeed, formatTime, percent } from '../lib/format'
+import { newestFirst } from '../lib/sort'
 
 function greeting() {
   const hour = new Date().getHours()
@@ -98,8 +99,8 @@ export default function OverviewPage() {
   const summary = transfers.data?.summary
   const used = quota ? percent(quota.usage, quota.limit) : 0
   const disk = system.data?.download_disk
-  const recentTasks = tasks.data?.tasks.slice(0, 5) ?? []
-  const recentEvents = events.data?.events.slice(0, 6) ?? []
+  const recentTasks = newestFirst(tasks.data?.tasks ?? [], (task) => task.created_time).slice(0, 5)
+  const recentEvents = newestFirst(events.data?.events ?? [], (event) => event.created_time).slice(0, 6)
   const runningCloud = tasks.data?.tasks.filter((t) => t.phase === 'PHASE_TYPE_RUNNING' || t.phase === 'PHASE_TYPE_PENDING').length ?? 0
   const activeTransfers = (summary?.running ?? 0) + (summary?.queued ?? 0)
   const engineState = engine.data ? ENGINE_STATE[engine.data.state] : null

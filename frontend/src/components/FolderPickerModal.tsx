@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { errorMessage, filesApi, type Breadcrumb } from '../lib/api'
 import FileIcon from './FileIcon'
 import { cx } from '../lib/cx'
+import { newestFirst } from '../lib/sort'
 import { ListSkeleton, PillButton } from './ui'
 
 /** Pick a cloud folder; used by move/copy, cloud add targets and settings. */
@@ -37,7 +38,7 @@ export default function FolderPickerModal({
     queryFn: () => filesApi.list({ parent_id: parentId }),
     enabled: open,
   })
-  const folders = (data?.files ?? []).filter((file) => file.kind === 'drive#folder')
+  const folders = newestFirst((data?.files ?? []).filter((file) => file.kind === 'drive#folder'), (file) => file.modified_time)
 
   const create = async () => {
     if (!newName.trim()) return

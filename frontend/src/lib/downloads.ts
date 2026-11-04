@@ -1,4 +1,9 @@
 import type { DownloadFilter, DownloadList, DownloadStatus, DownloadTask, EngineState, LiveDownloads } from './api'
+import { newestFirst } from './sort'
+
+export function sortDownloads(list: DownloadList): DownloadList {
+  return { ...list, tasks: newestFirst(list.tasks, (task) => task.created_at) }
+}
 
 type Tone = 'accent' | 'success' | 'danger' | 'warning' | 'muted'
 

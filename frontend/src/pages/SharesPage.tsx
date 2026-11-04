@@ -9,6 +9,7 @@ import { useIsMobile } from '../hooks/useMediaQuery'
 import { errorMessage, isAuthError, sharesApi, type ShareItem } from '../lib/api'
 import { copyText } from '../lib/clipboard'
 import { formatBytes, formatTime } from '../lib/format'
+import { newestFirst } from '../lib/sort'
 
 export default function SharesPage() {
   const isMobile = useIsMobile()
@@ -20,7 +21,7 @@ export default function SharesPage() {
     initialPageParam: '',
     getNextPageParam: (last) => last.next_page_token || undefined,
   })
-  const shares = query.data?.pages.flatMap((p) => p.data) ?? []
+  const shares = newestFirst(query.data?.pages.flatMap((p) => p.data) ?? [], (share) => share.create_time)
 
   const copy = async (share: ShareItem) => {
     const text = share.pass_code ? `${share.share_url} 提取码：${share.pass_code}` : share.share_url

@@ -1,6 +1,8 @@
-import { useSyncExternalStore } from 'react'
+import { useMemo, useSyncExternalStore } from 'react'
 import { uploadStore } from '../lib/uploads'
+import { newestFirst } from '../lib/sort'
 
 export function useBrowserUploads() {
-  return useSyncExternalStore(uploadStore.subscribe, uploadStore.snapshot, uploadStore.snapshot)
+  const items = useSyncExternalStore(uploadStore.subscribe, uploadStore.snapshot, uploadStore.snapshot)
+  return useMemo(() => newestFirst(items, (item) => item.createdAt), [items])
 }

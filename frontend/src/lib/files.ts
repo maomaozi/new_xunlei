@@ -1,4 +1,25 @@
-import type { DriveFile } from './api'
+import type { AppSettings, DriveFile } from './api'
+import { compareTime } from './sort'
+
+type FileSort = Pick<AppSettings['drive'], 'sort_by' | 'sort_order' | 'folders_first'>
+
+export function sortFiles(files: readonly DriveFile[], options?: FileSort): DriveFile[] {
+  const { sort_by = 'modified_time', sort_order = 'desc', folders_first = false } = options ?? {}
+  const direction = sort_order === 'asc' ? 1 : -1
+  return [...files].sort((a, b) => {
+    if (folders_first && isFolder(a) !== isFolder(b)) return isFolder(a) ? -1 : 1
+    switch (sort_by) {
+      case 'size':
+        return (a.size - b.size) * direction
+      case 'modified_time':
+        return compareTime(a.modified_time, b.modified_time) * direction
+      case 'created_time':
+        return compareTime(a.created_time, b.created_time) * direction
+      default:
+        return a.name.localeCompare(b.name, 'zh-CN', { numeric: true }) * direction
+    }
+  })
+}
 
 export type FileType = 'folder' | 'video' | 'image' | 'audio' | 'archive' | 'document' | 'torrent' | 'app' | 'code' | 'other'
 

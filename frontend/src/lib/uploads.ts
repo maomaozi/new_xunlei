@@ -13,6 +13,7 @@ export interface BrowserUpload {
   relativeDir: string
   file: File
   group: string
+  createdAt: number
   startedAt: number
 }
 
@@ -61,6 +62,7 @@ export const uploadStore = {
         relativeDir: parts.join('/'),
         file,
         group,
+        createdAt: Date.now(),
         startedAt: 0,
       }
     })

@@ -171,6 +171,13 @@ independent review findings and native-engine limitations are in
   meta to its screen width (so it is never laid out wider and shrunk) and disables pinch zoom.
 - Server state via TanStack Query; polling intervals come from settings and speed up only
   while there is activity.
+- Lists display newest records first: drive files and cloud folder pickers use modification
+  time, trash uses deletion time (falling back to modification time), and downloads,
+  cloud-add tasks, shares, events and browser uploads use creation time. Paginated lists
+  sort all loaded pages together; upstream pagination still determines which records have
+  been loaded. Overview previews sort before truncating. Drive sorting remains editable
+  in Settings and the drive menu; a one-time migration updates the previous defaults
+  (name ascending, folders first) while preserving other stored sorting choices.
 - Neumorphic design tokens plus frosted glass (`glass`, `glass-card`), the `hero-gradient`
   accent surface and tinted tiles (`tint`, `IconTile`) in `src/index.css`; `--accent-2` is a
   companion hue derived from the configured accent. Ant Design is themed in

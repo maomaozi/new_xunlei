@@ -17,6 +17,7 @@ import { useCreate } from '../lib/createContext'
 import { formatBytes } from '../lib/format'
 import { useAppSettings } from '../lib/settingsContext'
 import { PHASE_META } from '../lib/tasks'
+import { newestFirst } from '../lib/sort'
 
 const FILTERS: { label: string; value: PhaseFilter }[] = [
   { label: '全部', value: 'all' },
@@ -47,7 +48,7 @@ export default function OfflinePage() {
       return tasks.some((t) => t.phase === 'PHASE_TYPE_RUNNING' || t.phase === 'PHASE_TYPE_PENDING') ? interval : interval * 4
     },
   })
-  const tasks = useMemo(() => query.data?.pages.flatMap((p) => p.tasks) ?? [], [query.data])
+  const tasks = useMemo(() => newestFirst(query.data?.pages.flatMap((p) => p.tasks) ?? [], (task) => task.created_time), [query.data])
   const chosen = tasks.filter((t) => selection.has(t.id))
 
   const remove = (targets: DriveTask[]) => {

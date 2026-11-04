@@ -1,6 +1,24 @@
 import { describe, expect, it } from 'vitest'
 import type { DownloadList, DownloadTask, LiveDownloads } from './api'
-import { accelerations, formatProgress, linkName, liveSignature, mergeLive, parseLinks } from './downloads'
+import { accelerations, filterDownloads, formatProgress, linkName, liveSignature, mergeLive, parseLinks, sortDownloads } from './downloads'
+
+it('shows newly created downloads first and preserves that order when filtering', () => {
+  const list = {
+    tasks: [
+      { id: 'old', created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-05T00:00:00Z', status: 'running' },
+      { id: 'new', created_at: '2026-11-04T00:00:00Z', status: 'running' },
+      { id: 'middle', created_at: '2026-11-03T00:00:00Z', status: 'complete' },
+    ],
+    summary: { total: 3 }, version: 12, epoch: 'test',
+  } as DownloadList
+  const sorted = sortDownloads(list)
+  expect(sorted.tasks.map((task) => task.id)).toEqual(['new', 'middle', 'old'])
+  expect(filterDownloads(sorted, 'active')?.tasks.map((task) => task.id)).toEqual(['new', 'old'])
+  expect(sorted.summary).toBe(list.summary)
+  expect(sorted.version).toBe(12)
+  expect(sorted.epoch).toBe('test')
+  expect(list.tasks[0].id).toBe('old')
+})
 
 describe('parseLinks', () => {
   it('accepts supported schemes, splits joined links and reports the rest', () => {

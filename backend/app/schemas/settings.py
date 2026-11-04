@@ -56,9 +56,9 @@ class NetworkSettings(SettingsSection):
 class DriveSettings(SettingsSection):
     page_size: int = Field(default=100, ge=20, le=500)
     default_view: Literal["list", "grid"] = "list"
-    sort_by: Literal["name", "modified_time", "size", "created_time"] = "name"
-    sort_order: Literal["asc", "desc"] = "asc"
-    folders_first: bool = True
+    sort_by: Literal["name", "modified_time", "size", "created_time"] = "modified_time"
+    sort_order: Literal["asc", "desc"] = "desc"
+    folders_first: bool = False
     show_thumbnails: bool = True
     delete_mode: Literal["trash", "permanent"] = "trash"
     confirm_delete: bool = True
