@@ -137,7 +137,6 @@ class RunnerTasks:
         self.lock = asyncio.Lock()
         self.action_locks: dict[str, asyncio.Lock] = {}
         self.create_lock = asyncio.Lock()
-        self.ambiguous: set[tuple[str, str, str, str]] = set()
         self.persisted: dict[str, str] = {}
 
     def current_identity(self) -> LocalIdentity:
@@ -180,7 +179,6 @@ class RunnerTasks:
             self.local = self.live_raw = None
             self.cloud, self.cloud_error, self.cloud_at = [], "", 0.0
             self.snapshot, self.collected_at = None, 0.0
-            self.ambiguous.clear()
             self.persisted.clear()
         return identity
 
@@ -831,18 +829,6 @@ class RunnerTasks:
             await self.collect()
             identity = self.identity
             assert identity is not None
-            key = (
-                task_type,
-                params.get("url") or params.get("file_id", ""),
-                params.get("parent_folder_id", ""),
-                params.get("sub_file_index", ""),
-            )
-            if key in self.ambiguous:
-                raise AppError(
-                    "engine_creation_ambiguous",
-                    409,
-                    "上次提交结果尚未确认，请先检查任务列表，避免重复下载。",
-                )
             before = set(self.history)
             await self.service.ensure_launcher()
             self.check_mutation_identity(identity)
@@ -858,25 +844,26 @@ class RunnerTasks:
                 response = await self.service.require_running().create_task(payload)
                 raw = response.get("task") or response
                 if not isinstance(raw, dict) or not raw.get("id"):
-                    raise AppError(
-                        "engine_creation_ambiguous",
-                        502,
-                        "提交结果尚未确认，请先检查任务列表，避免重复下载。",
-                    )
+                    raise AppError("engine_error", 502, "下载引擎未返回有效的任务信息，请重试。")
                 parsed = DriveTask.model_validate(
                     {**payload, **raw, "params": {**params, **raw.get("params", {})}}
                 )
             except AppError as error:
-                if error.code not in ("engine_unavailable", "engine_creation_ambiguous"):
+                recoverable = (
+                    error.code == "engine_unavailable"
+                    and isinstance(error.__cause__, httpx.TransportError)
+                    and not isinstance(error.__cause__, (httpx.ConnectError, httpx.ConnectTimeout))
+                )
+                if not recoverable:
                     raise
-                if isinstance(error.__cause__, (httpx.ConnectError, httpx.ConnectTimeout)):
-                    # No HTTP request reached the Runner; a later explicit retry is safe.
-                    raise
-                self.ambiguous.add(key)
-                # Observe only. A transport failure is never permission for another POST.
+                # Observe once the request may have reached the Runner so a lost response can
+                # still be recovered without automatically re-sending POST.
                 for _ in range(3):
                     await asyncio.sleep(0.2)
-                    observed = await self.collect(force=True)
+                    try:
+                        observed = await self.collect(force=True)
+                    except AppError:
+                        break
                     found = [
                         item
                         for item in observed.tasks
@@ -891,13 +878,8 @@ class RunnerTasks:
                         and item.sub_files == params.get("sub_file_index", "")
                     ]
                     if len(found) == 1:
-                        self.ambiguous.discard(key)
                         return found[0]
-                raise AppError(
-                    "engine_creation_ambiguous",
-                    502,
-                    "提交结果尚未确认，请先检查任务列表，避免重复下载。",
-                ) from error
+                raise
             if self.current_identity() != identity:
                 raise AppError(
                     "engine_instance_changed", 409, "下载引擎实例已更改，请检查原实例的任务列表。"
@@ -933,9 +915,7 @@ class RunnerTasks:
                         source=url,
                         ok=False,
                         error=error.message,
-                        status="ambiguous"
-                        if error.code == "engine_creation_ambiguous"
-                        else "failed",
+                        status="failed",
                     )
                 )
         return DownloadCreateResponse(results=results)
@@ -956,9 +936,7 @@ class RunnerTasks:
                         source=file_id,
                         ok=False,
                         error=error.message,
-                        status="ambiguous"
-                        if error.code == "engine_creation_ambiguous"
-                        else "failed",
+                        status="failed",
                     )
                 )
         return DownloadCreateResponse(results=results)

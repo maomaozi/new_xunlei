@@ -274,7 +274,7 @@ class DownloadCreateResult(BaseModel):
     ok: bool
     task_id: str = ""
     error: str = ""
-    status: Literal["confirmed", "ambiguous", "failed"] = "confirmed"
+    status: Literal["confirmed", "failed"] = "confirmed"
 
 
 class DownloadCreateResponse(BaseModel):

@@ -893,16 +893,21 @@ def test_known_engine_account_mismatch_never_controls_other_account(
     assert fake.requests == [] and fake.payloads == []
 
 
-def test_creation_connect_failure_can_be_retried_without_ambiguous_lockout(
+def test_creation_failures_can_be_retried_without_lockout(
     client: TestClient, runner: tuple[FakeRunner, Container]
 ) -> None:
     fake, container = runner
     original = fake.handler
-    unavailable = True
+    failure_mode: str | None = "connect"
 
     async def handler(request: httpx.Request) -> httpx.Response:
-        if unavailable and request.method == "POST" and request.url.path == "/drive/v1/task":
-            raise httpx.ConnectError("connection refused", request=request)
+        if failure_mode and request.method == "POST" and request.url.path == "/drive/v1/task":
+            if failure_mode == "connect":
+                raise httpx.ConnectError("connection refused", request=request)
+            if failure_mode == "timeout":
+                raise httpx.ReadTimeout("read timed out", request=request)
+            if failure_mode == "empty":
+                return httpx.Response(200, json={})
         return await original(request)
 
     local = container.engine.client
@@ -910,12 +915,20 @@ def test_creation_connect_failure_can_be_retried_without_ambiguous_lockout(
     local._http = httpx.AsyncClient(
         base_url="http://fake-runner", transport=httpx.MockTransport(handler)
     )
-    body = {"urls": ["https://example.invalid/retry-connect"]}
-    failed = client.post("/api/v1/downloads", json=body).json()
-    assert not failed["results"][0]["ok"] and failed["results"][0]["status"] == "failed"
-    unavailable = False
-    retried = client.post("/api/v1/downloads", json=body).json()
-    assert retried["results"][0]["ok"] and len(fake.payloads) == 1
+    for mode, url in (
+        ("connect", "https://example.invalid/retry-connect"),
+        ("timeout", "https://example.invalid/retry-timeout"),
+        ("empty", "https://example.invalid/retry-empty"),
+    ):
+        failure_mode = mode
+        body = {"urls": [url]}
+        failed = client.post("/api/v1/downloads", json=body).json()["results"][0]
+        assert not failed["ok"] and failed["status"] == "failed"
+        assert "尚未确认" not in failed["error"]
+        failure_mode = None
+        retried = client.post("/api/v1/downloads", json=body).json()["results"][0]
+        assert retried["ok"] and retried["status"] == "confirmed"
+    assert len(fake.payloads) == 3
 
 
 def test_snapshot_epoch_changes_on_service_restart_and_account_switch(

@@ -124,7 +124,8 @@ cloud task (POST /drive/v1/task, target device_id#<id>) ──MQTT──▶ engi
 - Task creation: the backend sends `POST /drive/v1/task` to the loopback Runner proxy,
   retaining link/cloud-file type, target, engine folder ID and BT file selection. The proxy
   still depends on the cloud. A lost response triggers observation/reconciliation rather
-  than another POST; ambiguous outcomes are surfaced to the caller.
+  than an automatic POST retry; if the task is not observed, the failure is returned so the
+  caller can retry immediately without lockout.
 - Task controls: mapped `touch_dltask` sends local stop/start/delete events. Some platforms
   (including the observed Synology instance) omit that route, and queued/synced tasks may
   lack a DLTaskId. `local_control_fallback` therefore enables Runner proxy PATCH/DELETE by
