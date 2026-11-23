@@ -48,7 +48,13 @@ export function TaskRow({
         else onSelect()
       }}
     >
-      {(!touch || selecting) && <SelectCheck checked={selected} onClick={onSelect} />}
+      {(!touch || selecting) && (
+        <SelectCheck
+          checked={selected}
+          onClick={onSelect}
+          hitAreaClassName="self-stretch -my-3 -mx-3 px-3 py-3 md:-mx-4 md:px-4"
+        />
+      )}
       <IconTile icon={meta.icon} tone={meta.tone} size={44}>
         {task.phase === 'PHASE_TYPE_RUNNING' && <span className="absolute inset-0 animate-pulse rounded-[inherit] ring-2 ring-accent/30" />}
       </IconTile>

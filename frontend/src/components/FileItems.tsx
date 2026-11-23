@@ -90,6 +90,10 @@ export function FileRow({
       <SelectCheck
         checked={selected}
         onClick={(e) => handlers.onToggle(file, e)}
+        hitAreaClassName={cx(
+          'self-stretch -ml-3 pl-3 -mr-3 pr-3 md:-mr-4 md:pr-4',
+          compact ? '-my-2 py-2' : '-my-2.5 py-2.5',
+        )}
         className={cx(!selecting && !selected && 'hidden opacity-0 group-hover:opacity-100 md:flex')}
       />
       <FileIcon file={file} size={compact ? 38 : 44} thumbnails={thumbnails} />
@@ -144,10 +148,11 @@ export function FileTile({
         selected ? 'neu-inset ring-2 ring-accent/40' : 'neu-raised-sm hover:-translate-y-0.5',
       )}
     >
-      <div className="absolute top-2.5 left-2.5">
+      <div className="absolute top-2.5 left-2.5 z-10">
         <SelectCheck
           checked={selected}
           onClick={(e) => handlers.onToggle(file, e)}
+          hitAreaClassName="-mt-2.5 -ml-2.5 -mr-3 -mb-3 pt-2.5 pl-2.5 pr-3 pb-3"
           className={cx(!selecting && !selected && 'hidden opacity-0 group-hover:opacity-100 md:flex')}
         />
       </div>

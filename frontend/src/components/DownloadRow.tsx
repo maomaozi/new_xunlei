@@ -54,7 +54,13 @@ export default function DownloadRow({
         selected ? 'bg-accent/10' : 'hover:bg-black/[0.025] dark:hover:bg-white/[0.025]',
       )}
     >
-      {(!touch || selecting) && <SelectCheck checked={selected} onClick={onToggle} />}
+      {(!touch || selecting) && (
+        <SelectCheck
+          checked={selected}
+          onClick={onToggle}
+          hitAreaClassName="self-stretch -my-3 -mx-3 px-3 py-3 md:-mx-4 md:px-4"
+        />
+      )}
       <IconTile icon={taskIcon(task)} tone={status.tone} size={44} />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">

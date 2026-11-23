@@ -518,10 +518,13 @@ export function SelectCheck({
   checked,
   onClick,
   className,
+  hitAreaClassName = '-m-2.5 p-2.5',
 }: {
   checked: boolean
   onClick?: (event: MouseEvent<HTMLButtonElement>) => void
   className?: string
+  /** Matching negative margin + padding classes that expand the hit target without shifting layout. */
+  hitAreaClassName?: string
 }) {
   return (
     <button
@@ -534,12 +537,21 @@ export function SelectCheck({
         onClick?.(event)
       }}
       className={cx(
-        'flex h-[22px] w-[22px] shrink-0 cursor-pointer items-center justify-center rounded-full border-0 transition-all duration-200',
-        checked ? 'accent-fill' : 'neu-inset-sm text-transparent',
+        'group/check flex shrink-0 cursor-pointer items-center justify-center rounded-2xl border-0 bg-transparent transition-opacity duration-200 outline-none',
+        hitAreaClassName,
         className,
       )}
     >
-      <Check size={13} strokeWidth={3.2} />
+      <span
+        className={cx(
+          'flex h-[22px] w-[22px] items-center justify-center rounded-full transition-all duration-200 group-active/check:scale-95 group-focus-visible/check:outline-2 group-focus-visible/check:outline-offset-2 group-focus-visible/check:outline-accent',
+          checked
+            ? 'accent-fill group-hover/check:scale-105'
+            : 'neu-inset-sm text-transparent group-hover/check:scale-105 group-hover/check:text-accent/45 group-hover/check:outline-2 group-hover/check:outline-accent/45',
+        )}
+      >
+        <Check size={13} strokeWidth={3.2} />
+      </span>
     </button>
   )
 }
