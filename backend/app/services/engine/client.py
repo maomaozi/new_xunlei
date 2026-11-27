@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 
 from app.core.errors import AppError
+from app.schemas.settings import NetworkSettings
 from app.services.engine.auth import read_access_token
 from app.services.engine.tokens import (
     LOCAL_SCOPE,
@@ -186,11 +187,31 @@ class EngineClient:
 
     # ------------------------------------------------------------------- device API
 
-    async def qr_image(self) -> bytes:
-        response = await self.request("GET", "/auth/qrlogin", limit=30)
-        if response.status_code != 200 or not response.content.startswith(b"\x89PNG"):
-            raise AppError("engine_error", 502, "下载引擎未能生成登录二维码。")
-        return response.content
+    async def qr_image(self, network: NetworkSettings) -> bytes:
+        for attempt in range(network.max_retries + 1):
+            response = await self.request("GET", "/auth/qrlogin", limit=30)
+            if response.status_code == 200 and response.content.startswith(b"\x89PNG\r\n\x1a\n"):
+                return response.content
+
+            # The native client retries a failed device-code POST with an exhausted body.
+            # A fresh loopback request makes the engine rebuild the original POST.
+            empty_body_retry = (
+                response.status_code == 500
+                and b"ContentLength=" in response.content
+                and b"with Body length 0" in response.content
+            )
+            logger.warning(
+                "Engine QR generation failed (HTTP %d, empty-body retry=%s, attempt %d/%d)",
+                response.status_code,
+                empty_body_retry,
+                attempt + 1,
+                network.max_retries + 1,
+            )
+            if not empty_body_retry:
+                raise AppError("engine_error", 502, "下载引擎未能生成登录二维码。")
+            if attempt < network.max_retries:
+                await asyncio.sleep(network.retry_backoff * 2**attempt)
+        raise AppError("engine_error", 502, "引擎向迅雷申请登录二维码失败，请稍后刷新重试。")
 
     async def qr_status(self) -> JsonObject:
         data = await self.call("GET", "/auth/qrlogin/status", limit=10)

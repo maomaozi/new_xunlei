@@ -755,7 +755,7 @@ class EngineService:
         )
 
     async def login_qrcode(self) -> bytes:
-        return await self.require_running().qr_image()
+        return await self.require_running().qr_image(self._settings.current.network)
 
     async def login_status(self) -> EngineLoginStatus:
         status = str((await self.require_running().qr_status()).get("status") or "")

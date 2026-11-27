@@ -14,6 +14,8 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app.core.errors import AppError
+from app.schemas.settings import NetworkSettings
 from app.schemas.xunlei import DriveTask
 from app.services.engine.client import EngineClient
 from app.services.engine.launcher import LauncherServer
@@ -244,6 +246,55 @@ def test_live_route_is_not_shadowed_by_task_route(client: TestClient) -> None:
     response = client.get("/api/v1/downloads/live")
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "engine_unavailable"
+
+
+@pytest.mark.parametrize(
+    ("error_status", "error", "max_retries", "recovers", "expected_calls"),
+    [
+        (500, "http: ContentLength=136 with Body length 0", 2, True, 2),
+        (500, "http: ContentLength=136 with Body length 0", 1, False, 2),
+        (500, "http: ContentLength=136 with Body length 0", 0, False, 1),
+        (500, "already_login", 2, False, 1),
+        (403, "permission_denied", 2, False, 1),
+    ],
+)
+def test_qr_image_retries_native_empty_body_failure(
+    tmp_path: Path,
+    error_status: int,
+    error: str,
+    max_retries: int,
+    recovers: bool,
+    expected_calls: int,
+) -> None:
+    (tmp_path / SECRET_FILE).write_bytes(_encrypt(b"0123456789abcdef0123456789abcdef"))
+    calls = 0
+    png = b"\x89PNG\r\n\x1a\nimage"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        assert request.url.path == "/auth/qrlogin"
+        if recovers and calls > 1:
+            return httpx.Response(200, content=png)
+        return httpx.Response(error_status, json={"error": error})
+
+    async def run() -> bytes:
+        client = EngineClient(5075, tmp_path)
+        await client.close()
+        client._http = httpx.AsyncClient(
+            base_url="http://localhost", transport=httpx.MockTransport(handler)
+        )
+        try:
+            return await client.qr_image(NetworkSettings(max_retries=max_retries, retry_backoff=0))
+        finally:
+            await client.close()
+
+    if recovers:
+        assert asyncio.run(run()) == png
+    else:
+        with pytest.raises(AppError, match="engine_error"):
+            asyncio.run(run())
+    assert calls == expected_calls
 
 
 def test_debug_snapshot_unlocks_debug_level_on_403(tmp_path: Path) -> None:

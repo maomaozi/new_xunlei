@@ -13,7 +13,7 @@ export default function EngineLoginModal({ open, onClose }: { open: boolean; onC
   const { message } = App.useApp()
   const queryClient = useQueryClient()
   const [nonce, setNonce] = useState(() => Date.now())
-  const [imageError, setImageError] = useState(false)
+  const [imageState, setImageState] = useState<'loading' | 'ready' | 'error'>('loading')
 
   const engine = useQuery({
     queryKey: ['engine'],
@@ -38,7 +38,7 @@ export default function EngineLoginModal({ open, onClose }: { open: boolean; onC
 
   const close = () => {
     setNonce(Date.now())
-    setImageError(false)
+    setImageState('loading')
     onClose()
   }
 
@@ -70,30 +70,34 @@ export default function EngineLoginModal({ open, onClose }: { open: boolean; onC
             <div className="neu-inset flex h-[232px] w-[232px] items-center justify-center rounded-[28px] bg-white p-3">
               {!running ? (
                 <span className="text-[13px] text-ink-3">引擎正在启动，请稍候…</span>
-              ) : imageError ? (
-                <span className="text-[13px] text-danger">二维码获取失败，请确认引擎正在运行</span>
+              ) : imageState === 'error' ? (
+                <span className="text-[13px] text-danger">获取二维码失败，请刷新重试或复制登录链接。</span>
               ) : (
                 <img
+                  key={nonce}
                   src={engineApi.qrUrl(nonce)}
                   alt="下载引擎登录二维码"
                   className="h-full w-full"
-                  onError={() => setImageError(true)}
+                  onLoad={() => setImageState('ready')}
+                  onError={() => setImageState('error')}
                 />
               )}
             </div>
             {(engine.error || status.error) && <div className="text-[12px] text-danger">{errorMessage(engine.error || status.error)}</div>}
-            <div className="text-[12px] text-ink-3">{status.data?.status === 'pending' ? '等待扫码确认…' : '正在获取登录状态…'}</div>
+            {running && imageState === 'loading' && <div role="status" className="text-[12px] text-ink-3">正在获取二维码…</div>}
+            {imageState === 'ready' && status.data?.status === 'pending' && <div className="text-[12px] text-ink-3">等待扫码确认…</div>}
             <div className="flex gap-2.5">
               <PillButton
                 icon={RefreshCw}
+                disabled={!running || imageState === 'loading'}
                 onClick={() => {
-                  setImageError(false)
+                  setImageState('loading')
                   setNonce(Date.now())
                 }}
               >
                 刷新二维码
               </PillButton>
-              <PillButton icon={Copy} onClick={() => copyLink()}>
+              <PillButton icon={Copy} disabled={!running || imageState === 'loading'} onClick={() => copyLink()}>
                 复制登录链接
               </PillButton>
             </div>
