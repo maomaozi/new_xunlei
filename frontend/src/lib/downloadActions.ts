@@ -11,9 +11,15 @@ export function taskIcon(task: DownloadTask) {
   return task.url.startsWith('magnet:') ? Magnet : Link2
 }
 
+export function needsCleanup(task: DownloadTask): boolean {
+  const op = task.operation
+  return Boolean(op?.action === 'delete' && op.status === 'partial' && op.cloud_synced &&
+    (op.locally_removed || op.local_history_retained) && op.delete_files_requested)
+}
+
 /** The one state-changing action that fits the task right now (pause, resume or retry). */
 export function primaryAction(task: DownloadTask): { action: DownloadAction; label: string; icon: typeof Pause } | null {
-  if (task.operation?.status === 'pending') return null
+  if (task.operation?.status === 'pending' || needsCleanup(task)) return null
   if ((task.status === 'running' || task.status === 'queued') && task.capabilities?.pause !== false) return { action: 'pause', label: '暂停', icon: Pause }
   if (task.status === 'paused' && task.capabilities?.resume !== false) return { action: 'resume', label: '继续', icon: Play }
   if (task.status === 'error' && task.capabilities?.retry !== false) return { action: 'retry', label: '重试', icon: RotateCw }

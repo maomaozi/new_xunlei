@@ -94,7 +94,7 @@ try {
         assert.ok(bounds)
         const cdp = await context.newCDPSession(page)
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: bounds.x + 35, y: bounds.y + 20 }] })
-        await page.waitForTimeout(550)
+        await visible(page.getByText('已选 1 项', { exact: true }))
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
         await visible(page.getByText('已选 1 项', { exact: true }))
         await page.getByRole('button', { name: '暂停', exact: true }).last().click()
@@ -119,7 +119,7 @@ try {
   }
 
   // Deletion sync failure remains visible, and a refused/timeout action never claims success.
-  for (const mode of ['partial_delete', 'timeout', 'degraded']) {
+  for (const mode of ['partial_delete', 'timeout', 'degraded', 'cleanup']) {
     const context = await browser.newContext({ baseURL, viewport: { width: 1280, height: 900 } })
     await reset(context, mode)
     process.stdout.write(`Starting ${mode}\n`)
@@ -135,6 +135,21 @@ try {
       await page.getByRole('tab', { name: /^全部/ }).click()
       await visible(row(page))
       await visible(row(page).getByText('本地任务已移除，云端同步失败，请重试删除。', { exact: true }))
+    } else if (mode === 'cleanup') {
+      await row(page).getByRole('button', { name: '删除', exact: true }).click()
+      const modal = page.locator('.ant-modal-confirm')
+      await modal.getByRole('checkbox').check()
+      await modal.getByRole('button', { name: /^删\s*除$/ }).click()
+      await visible(row(page).getByText('待清理', { exact: true }))
+      await row(page).getByRole('button', { name: '处理残留文件' }).click()
+      const candidate = modal.getByRole('checkbox', { name: /empty\.xltd/ })
+      assert.equal(await candidate.isChecked(), false)
+      await candidate.check()
+      await modal.getByRole('button', { name: /^确\s*认$/ }).click()
+      await absent(row(page))
+      await page.reload()
+      await visible(row(page, '不可控制的测试下载'))
+      await absent(row(page))
     } else if (mode === 'timeout') {
       await row(page).getByRole('button', { name: '暂停', exact: true }).click()
       await visible(row(page).getByText('正在处理…', { exact: true }))

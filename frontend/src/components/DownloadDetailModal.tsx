@@ -3,6 +3,7 @@ import { useIsMobile } from '../hooks/useMediaQuery'
 import { Copy } from 'lucide-react'
 import type { DownloadTask } from '../lib/api'
 import { copyText } from '../lib/clipboard'
+import { needsCleanup } from '../lib/downloadActions'
 import { DOWNLOAD_STATUS } from '../lib/downloads'
 import { formatBytes, formatSpeed, formatTime } from '../lib/format'
 import { PillButton } from './ui'
@@ -23,8 +24,11 @@ export default function DownloadDetailModal({ task, onClose }: { task: DownloadT
             layout={isMobile ? 'vertical' : 'horizontal'}
             items={[
               { key: 'name', label: '名称', children: task.name },
-              { key: 'status', label: '状态', children: `${DOWNLOAD_STATUS[task.status].label}${task.stale ? ' · 状态待更新' : ''}${task.operation?.status === 'pending' ? ' · 正在处理…' : ''}` },
+              { key: 'status', label: '状态', children: needsCleanup(task) ? '任务已移除，待清理' : `${DOWNLOAD_STATUS[task.status].label}${task.stale ? ' · 状态待更新' : ''}${task.operation?.status === 'pending' ? ' · 正在处理…' : ''}` },
               ...(task.operation?.message ? [{ key: 'operation', label: '操作结果', children: task.operation.message }] : []),
+              ...(task.operation?.cleanup_errors?.length ? [{
+                key: 'cleanup', label: '清理详情', children: <div className="break-all">{task.operation.cleanup_errors.map((error, i) => <div key={i}>{error}</div>)}</div>,
+              }] : []),
               { key: 'size', label: '大小', children: task.size ? `${formatBytes(task.size)}（${task.size.toLocaleString()} 字节）` : '--' },
               { key: 'progress', label: '进度', children: `${task.progress}%` },
               { key: 'speed', label: '速度', children: `${formatSpeed(task.speed)}（加速 ${formatSpeed(task.speedup_speed)}）` },

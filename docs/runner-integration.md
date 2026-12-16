@@ -150,3 +150,19 @@ under ignored private backups, restarted the existing user service. Retried only
 whose persisted operation already requested file deletion, using the normal delete endpoint
 with `delete_files=true`. It returned confirmed with an empty message and no cleanup errors;
 both the final and exact partial paths are absent, and the private backup is retained.
+
+## File cleanup after delayed removal
+
+The delete action owns its in-flight status. A poll can resume previously requested cleanup
+after timeout or restart once the cloud has acknowledged deletion and both local sources
+confirm removal. Schema version 6 adds a per-task file identity snapshot. A delayed pass
+only removes unchanged files within configured roots. An old row with no snapshot can
+retire automatically when the files are already missing. Existing unverified files need
+an explicit retry. A failed cleanup keeps its diagnostic across polls.
+
+When a task directory remains nonempty, the response lists eligible zero-byte .xltd
+files directly inside it under `cleanup_candidates`. A retry may include reviewed paths
+in `partial_files` with `delete_files=true`. Approval applies to that request only.
+The service checks the previous candidate list, directory membership, current file type,
+size and competing active tasks. A retry with `delete_files=false` leaves the remaining
+files in place. The browser harness exercises the review flow in the `cleanup` scenario.

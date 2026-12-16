@@ -139,7 +139,7 @@ export const downloadsApi = {
   pause: (ids: string[]) => http.post<DownloadActionResponse>('/downloads/pause', { ids }),
   resume: (ids: string[]) => http.post<DownloadActionResponse>('/downloads/resume', { ids }),
   retry: (ids: string[]) => http.post<Created>('/downloads/retry', { ids }),
-  remove: (ids: string[], delete_files?: boolean) => http.post<DownloadActionResponse>('/downloads/delete', { ids, delete_files }),
+  remove: (ids: string[], delete_files?: boolean, partial_files?: string[]) => http.post<DownloadActionResponse>('/downloads/delete', { ids, delete_files, partial_files }),
 }
 
 export const sharesApi = {

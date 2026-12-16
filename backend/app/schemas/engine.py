@@ -141,6 +141,12 @@ class DownloadOperation(BaseModel):
         "partial",
     ]
     message: str = ""
+    cleanup_status: Literal["not_requested", "pending", "completed", "failed"] = Field(
+        default="not_requested", description="File cleanup outcome independent of cloud deletion"
+    )
+    cleanup_candidates: list[str] = Field(
+        default_factory=list, description="Unassociated empty .xltd files for explicit review"
+    )
     cleanup_errors: list[str] = Field(default_factory=list)
     transport: Literal["touch", "runner_proxy", ""] = ""
     observed_status: str = ""
@@ -286,4 +292,7 @@ class DownloadIdsRequest(BaseModel):
 
 
 class DownloadDeleteRequest(DownloadIdsRequest):
+    partial_files: list[str] = Field(
+        default_factory=list, description="Previously listed empty .xltd paths approved for cleanup"
+    )
     delete_files: bool | None = Field(default=None, description="Defaults to settings")

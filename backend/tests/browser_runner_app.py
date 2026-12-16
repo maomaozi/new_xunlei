@@ -128,6 +128,11 @@ def reset_fake(mode: str = "normal") -> None:
     fake.fail_delete_sync = mode == "partial_delete"
     fake.touch_delay = 0.7
     fake.add("browser-running")
+    if mode == "cleanup":
+        folder = Path(container.engine.config.download_dir) / "review"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "empty.xltd").touch()
+        fake.disk["browser-running"]["FullPath"] = str(folder)
     fake.add("browser-paused", "PAUSED")
     fake.add("browser-complete", "COMPLETE")
     fake.add("browser-unmapped", mapped=False)
@@ -207,7 +212,7 @@ app.router.lifespan_context = lifespan
 async def reset(mode: str = "normal") -> dict[str, str]:
     assert container is not None
     async with container.engine.tasks.lock:
-        reset_fake(mode)
+        await asyncio.to_thread(reset_fake, mode)
     return {"mode": mode}
 
 

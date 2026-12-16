@@ -173,13 +173,14 @@ async def retry(body: DownloadIdsRequest, engine: EngineDep) -> DownloadCreateRe
         "is observed, or cloud deletion succeeds and both live execution and the kernel "
         "mapping are absent. Passive native history is retired with a persisted fingerprint "
         "and reported by `local_history_retained`; the engine database is never edited. "
-        "Late confirmation retires history automatically; pending file cleanup remains "
+        "Late confirmation cleans unchanged files captured at deletion time. Failures remain "
         "retryable, including for already retired tasks. Cleanup includes the exact "
-        "<filename>.xltd partial sibling and never matches files by wildcard. "
+        "<filename>.xltd partial sibling and empty .xltd files explicitly approved via "
+        "`partial_files` on retry. Other directory contents are preserved. "
         "Per-task results distinguish local removal, cloud sync, timeout and "
         "partial file cleanup. Access: Public."
     ),
     responses=XUNLEI_ERRORS,
 )
 async def delete(body: DownloadDeleteRequest, engine: EngineDep) -> DownloadActionResponse:
-    return await engine.delete(body.ids, body.delete_files)
+    return await engine.delete(body.ids, body.delete_files, body.partial_files)

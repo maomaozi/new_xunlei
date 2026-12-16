@@ -871,7 +871,7 @@ class EngineService:
         return await self.tasks.retry(task_ids)
 
     async def delete(
-        self, task_ids: list[str], delete_files: bool | None
+        self, task_ids: list[str], delete_files: bool | None, partial_files: list[str] | None = None
     ) -> DownloadActionResponse:
         remove = self.config.delete_files_with_task if delete_files is None else delete_files
-        return await self.tasks.action(task_ids, "delete", remove)
+        return await self.tasks.action(task_ids, "delete", remove, partial_files)

@@ -56,7 +56,8 @@ def test_sort_migration_preserves_other_settings_and_runs_once(
     db = Database(tmp_path / "settings.sqlite3")
     try:
         with monkeypatch.context() as legacy:
-            legacy.setattr(migrations, "MIGRATIONS", migrations.MIGRATIONS[:-1])
+            # Sort defaults changed in migration 5, regardless of later schema additions.
+            legacy.setattr(migrations, "MIGRATIONS", migrations.MIGRATIONS[:4])
             migrations.apply_migrations(db)
         repo = SettingsRepository(db)
         repo.save({"drive": {**drive, "page_size": 300}, "ui": {"theme": "dark"}})

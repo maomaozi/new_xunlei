@@ -140,10 +140,14 @@ cloud task (POST /drive/v1/task, target device_id#<id>) ──MQTT──▶ engi
   refresh or restart. Changed native records or live reappearance expose it again. The API
   reports `local_history_retained` separately from `locally_removed`; native Bolt records
   are never edited. A remaining kernel mapping or live task still prevents confirmation
-  and file cleanup. Late deletion is reconciled during polling, including legacy timeouts;
-  explicit file cleanup intent persists across restarts and remains retryable. Legacy
-  operations without cleanup intent preserve files. Delayed cloud enrichment cannot reopen
-  confirmed deletions.
+  and file cleanup. File cleanup has a separate `cleanup_status`. On late confirmation,
+  polling resumes requested cleanup once using the persisted pre-delete device, inode
+  and change time. Missing files count as cleared. Changed files and legacy records
+  without file identities require explicit review if files remain. Operations without
+  cleanup intent preserve files. A retry can include previously offered `partial_files`
+  for empty, regular .xltd files directly inside a task directory. The service checks
+  type, size, approved paths and other active owners again before removal. It does not
+  recurse. Delayed cloud enrichment cannot reopen confirmed deletions.
 - The database adapter validates Bolt metadata checksums/transaction IDs and decodes Gob
   wire descriptors. It uses exact `<user>.taskinfo.db/LocalTaskInfo` and
   `<user>.files/files/LocalFile` buckets, explicit device/client identity, worker-thread reads

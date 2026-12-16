@@ -513,6 +513,8 @@ export interface DownloadOperation {
   action: string
   status: 'pending' | 'confirmed' | 'submitted' | 'not_found' | 'unsupported' | 'timeout' | 'failed' | 'partial'
   message: string
+  cleanup_status?: 'not_requested' | 'pending' | 'completed' | 'failed'
+  cleanup_candidates?: string[]
   cleanup_errors?: string[]
   transport?: 'touch' | 'runner_proxy' | ''
   locally_removed?: boolean

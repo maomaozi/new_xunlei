@@ -6,7 +6,7 @@ import { formatBytes, formatEta, formatRelative, formatSpeed } from '../lib/form
 import { useLongPress } from '../hooks/useLongPress'
 import { Badge, IconButton, IconTile, ProgressBar, SelectCheck } from './ui'
 
-import { primaryAction, taskIcon, type DownloadAction } from '../lib/downloadActions'
+import { needsCleanup, primaryAction, taskIcon, type DownloadAction } from '../lib/downloadActions'
 
 export type { DownloadAction }
 
@@ -30,11 +30,12 @@ export default function DownloadRow({
   onOpen: () => void
 }) {
   const status = DOWNLOAD_STATUS[task.status]
-  const running = task.status === 'running'
+  const cleanup = needsCleanup(task)
+  const running = !cleanup && task.status === 'running'
   const boosts = accelerations(task)
   const primary = primaryAction(task)
   const press = useLongPress(onToggle)
-  const showProgress = task.status !== 'complete' && task.status !== 'error'
+  const showProgress = !cleanup && task.status !== 'complete' && task.status !== 'error'
 
   return (
     <div
@@ -57,7 +58,10 @@ export default function DownloadRow({
       {(!touch || selecting) && (
         <SelectCheck
           checked={selected}
-          onClick={onToggle}
+          onClick={(event) => {
+            // The selection control can appear under the finger during a long press.
+            if (event.detail === 0 || !press.fired.current) onToggle()
+          }}
           hitAreaClassName="self-stretch -my-3 -mx-3 px-3 py-3 md:-mx-4 md:px-4"
         />
       )}
@@ -71,9 +75,9 @@ export default function DownloadRow({
           {task.sub_files && <Badge>部分</Badge>}
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-ink-3 tabular-nums">
-          <Badge tone={status.tone}>{status.label}</Badge>
+          {cleanup ? <Badge>待清理</Badge> : <Badge tone={status.tone}>{status.label}</Badge>}
           {task.operation?.status === 'pending' && <span role="status">正在处理…</span>}
-          {task.stale && <span>状态待更新</span>}
+          {!cleanup && task.stale && <span>状态待更新</span>}
           <span>
             {task.status === 'complete' ? formatBytes(task.size) : `${formatBytes(task.done_bytes)} / ${task.size ? formatBytes(task.size) : '--'}`}
           </span>
@@ -86,7 +90,7 @@ export default function DownloadRow({
           ))}
           {!running && <span>{formatRelative(task.created_at)}</span>}
         </div>
-        {task.operation?.message && task.operation.status !== 'confirmed' && <div role="status" className="mt-1 text-[12px] text-warning">{task.operation.message}</div>}
+        {task.operation?.message && task.operation.status !== 'confirmed' && <div role="status" className="mt-1 text-[12px] break-all text-warning">{task.operation.message}</div>}
         {task.status === 'error' && task.error && <div className="mt-1 line-clamp-2 text-[12px] break-all text-danger">{task.error}</div>}
         {showProgress && (
           <div className="mt-2 flex items-center gap-2.5">
@@ -118,7 +122,7 @@ export default function DownloadRow({
             <IconButton icon={primary.icon} label={primary.label} size="sm" tone={primary.action === 'pause' ? 'default' : 'accent'} onClick={() => onAction(primary.action)} />
           )}
           <IconButton icon={Info} label="详情" size="sm" onClick={() => onAction('detail')} />
-          <IconButton disabled={task.capabilities?.delete === false || task.operation?.status === 'pending'} icon={Trash2} label="删除" size="sm" tone="danger" onClick={() => onAction('delete')} />
+          <IconButton disabled={task.capabilities?.delete === false || task.operation?.status === 'pending'} icon={Trash2} label={cleanup ? '处理残留文件' : '删除'} size="sm" tone="danger" onClick={() => onAction('delete')} />
         </div>
       )}
     </div>

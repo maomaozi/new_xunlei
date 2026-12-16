@@ -75,6 +75,9 @@ MIGRATIONS: list[str] = [
         AND COALESCE(json_extract(value, '$.drive.sort_order'), 'asc') = 'asc'
         AND COALESCE(json_extract(value, '$.drive.folders_first'), 1) = 1;
     """,
+    """
+    ALTER TABLE runner_tasks ADD COLUMN cleanup_snapshot TEXT NOT NULL DEFAULT '{}';
+    """,
 ]
 
 

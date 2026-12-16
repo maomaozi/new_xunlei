@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react'
 import BottomSheet, { SheetAction, SheetGroup } from '../components/BottomSheet'
 import DownloadDetailModal from '../components/DownloadDetailModal'
 import DownloadRow from '../components/DownloadRow'
-import { actionFeedback, primaryAction, taskIcon, type DownloadAction } from '../lib/downloadActions'
+import { actionFeedback, needsCleanup, primaryAction, taskIcon, type DownloadAction } from '../lib/downloadActions'
 import EngineBanner from '../components/EngineBanner'
 import HeroStats from '../components/HeroStats'
 import LoginRequired from '../components/LoginRequired'
@@ -28,6 +28,30 @@ const FILTERS: { value: DownloadFilter; label: string }[] = [
   { value: 'error', label: '失败' },
   { value: 'all', label: '全部' },
 ]
+
+function CleanupOptions({ candidates, onChange }: {
+  candidates: string[]
+  onChange: (remove: boolean, files: string[]) => void
+}) {
+  const [remove, setRemove] = useState(true)
+  return (
+    <div className="space-y-3 pt-2">
+      <Checkbox checked={remove} onChange={(event) => {
+        setRemove(event.target.checked)
+        onChange(event.target.checked, [])
+      }}>重试清理关联文件</Checkbox>
+      {!remove && <p>将保留本机文件，仅移除任务记录。</p>}
+      {remove && candidates.length > 0 && (
+        <>
+          <p>以下空临时文件无法确认归属。仅勾选确定要删除的文件。</p>
+          <Checkbox.Group className="max-h-48 overflow-auto" onChange={(files) => onChange(true, files.map(String))}>
+            {candidates.map((path) => <Checkbox key={path} value={path} className="break-all">{path}</Checkbox>)}
+          </Checkbox.Group>
+        </>
+      )}
+    </div>
+  )
+}
 
 /** Super speed trial offered by the engine for running downloads. */
 function TrialStrip({ active }: { active: number }) {
@@ -112,24 +136,31 @@ export default function DownloadsPage() {
 
   // The API call runs inside onOk so the dialog's button shows progress and blocks repeats.
   const confirmDelete = (items: DownloadTask[]) => {
-    let withFiles = settings?.engine.delete_files_with_task ?? false
+    const cleanup = items.every(needsCleanup)
+    let withFiles = cleanup || (settings?.engine.delete_files_with_task ?? false)
+    let approved: string[] = []
     modal.confirm({
-      title: items.length > 1 ? `删除 ${items.length} 个下载任务？` : '删除下载任务？',
-      content: (
+      title: cleanup ? '处理残留文件' : items.length > 1 ? `删除 ${items.length} 个下载任务？` : '删除下载任务？',
+      content: cleanup ? (
+        <CleanupOptions
+          candidates={[...new Set(items.flatMap((task) => task.operation?.cleanup_candidates ?? []))]}
+          onChange={(remove, files) => { withFiles = remove; approved = files }}
+        />
+      ) : (
         <div className="pt-2">
           <Checkbox defaultChecked={withFiles} onChange={(e) => (withFiles = e.target.checked)}>
             同时删除已下载到本机的文件
           </Checkbox>
         </div>
       ),
-      okText: '删除',
+      okText: cleanup ? '确认' : '删除',
       okButtonProps: { danger: true },
       onOk: async () => {
         try {
           markPending(items, true)
           await queryClient.cancelQueries({ queryKey: ['downloads'] })
           queryClient.setQueryData<DownloadList>(['downloads'], (previous) => markActionsPending(previous, new Set(items.map((task) => task.id)), 'delete'))
-          notify(await downloadsApi.remove(items.map((t) => t.id), withFiles))
+          notify(await downloadsApi.remove(items.map((t) => t.id), withFiles, approved))
           selection.clear()
           refresh()
         } catch (error) {
@@ -396,7 +427,7 @@ export default function DownloadsPage() {
             <SheetGroup>
               <SheetAction
                 icon={<Trash2 size={18} />}
-                label="删除任务"
+                label={needsCleanup(currentSheetTask) ? '处理残留文件' : '删除任务'}
                 disabled={currentSheetTask.capabilities?.delete === false || pending.has(currentSheetTask.id)}
                 danger
                 onClick={() => {

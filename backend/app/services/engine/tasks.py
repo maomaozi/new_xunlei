@@ -7,7 +7,6 @@ import logging
 import time
 import uuid
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
@@ -27,6 +26,7 @@ from app.schemas.engine import (
     TaskCapabilities,
 )
 from app.schemas.xunlei import DriveTask
+from app.services.engine.cleanup import capture_paths, cleanup_paths
 from app.services.engine.local_db import (
     LocalIdentity,
     LocalSnapshot,
@@ -74,48 +74,6 @@ def observed_task_ids(raw: dict[str, Any] | None) -> set[str]:
     if isinstance(running, dict):
         ids.update(str(tid) for tid, active in running.items() if active)
     return ids
-
-
-def cleanup_paths(
-    paths: list[str], roots: list[Path], protected_paths: list[str] | None = None
-) -> list[str]:
-    """Only unlink individually associated files; never recursively erase an inferred folder.
-
-    Real paths are resolved before checking roots. A BT directory may contain unrelated data,
-    so empty directories are removed with rmdir only. Failures remain on the history row.
-    """
-    bases = [root.resolve() for root in roots]
-    protected = [
-        Path(raw + suffix).resolve() for raw in protected_paths or [] for suffix in ("", ".xltd")
-    ]
-    errors: list[str] = []
-    associated = set(paths)
-    for raw in paths:
-        # The task records the final name while unfinished data lives in <name>.xltd.
-        # Derive that exact sibling only; never glob or recurse through a task folder.
-        if not Path(raw).is_dir():
-            associated.add(raw + ".xltd")
-    targets = sorted(associated, key=lambda value: (len(Path(value).parts), value), reverse=True)
-    for raw in targets:
-        path = Path(raw)
-        target = path.resolve()
-        if not any(target != base and target.is_relative_to(base) for base in bases):
-            errors.append(f"未删除不在下载目录内的路径：{path.name}")
-            continue
-        if any(target == active or target.is_relative_to(active) for active in protected):
-            errors.append(f"文件仍被其他下载任务使用：{path.name}")
-            continue
-        try:
-            if path.is_symlink():
-                # Resolving also checks the link's target; no link traversal during deletion.
-                path.unlink(missing_ok=True)
-            elif target.is_dir():
-                target.rmdir()
-            else:
-                target.unlink(missing_ok=True)
-        except OSError:
-            errors.append(f"文件清理失败：{path.name}")
-    return errors
 
 
 class RunnerTasks:
@@ -259,6 +217,71 @@ class RunnerTasks:
             if not db_valid and not live_valid and not self.history and not self.cloud:
                 raise AppError("engine_unavailable", 503, "下载任务暂不可用，请检查下载引擎。")
             return await self._merge(identity, errors, db_valid, live_valid)
+
+    async def _finish_delete(
+        self,
+        saved: SavedTask,
+        operation: DownloadOperation,
+        record: dict[str, Any] | None,
+        *,
+        delayed: bool,
+        approved: set[str] | None = None,
+    ) -> None:
+        """Called under the inventory lock after both local sources confirm removal."""
+        assert self.local is not None and self.live_raw is not None
+        tid = saved.task.id
+        operation.local_history_retained = record is not None
+        operation.locally_removed = record is None
+        saved.retired_record = record_fingerprint(record)
+        if operation.delete_files_requested and operation.cleanup_status not in (
+            "completed",
+            "failed",
+        ):
+            active = observed_task_ids(self.live_raw) | {
+                str(row["TaskId"]) for row in self.local.tasks if row.get("DLTaskId")
+            }
+            active.discard(tid)
+            # Include new tasks from this snapshot, even before their history rows are merged.
+            protected = {
+                path
+                for other in active
+                if other in self.history
+                for path in self.history[other].paths
+            }
+            protected.update(
+                str(row[key])
+                for rows, key in ((self.local.tasks, "FullPath"), (self.local.files, "RealPath"))
+                for row in rows
+                if str(row.get("TaskId")) in active and row.get(key)
+            )
+            for item in self.live_raw["Process"]:
+                if isinstance(item, dict) and str(item.get("id")) in active:
+                    params = item.get("params")
+                    if isinstance(params, dict) and params.get("real_path"):
+                        protected.add(str(params["real_path"]))
+            operation.cleanup_candidates = []
+            operation.cleanup_errors = await asyncio.to_thread(
+                cleanup_paths,
+                saved.paths,
+                self.service.download_dirs,
+                list(protected),
+                snapshot=saved.cleanup_snapshot if delayed else None,
+                candidates=operation.cleanup_candidates,
+                approved=approved,
+            )
+            operation.cleanup_status = "failed" if operation.cleanup_errors else "completed"
+            saved.cleanup_snapshot.clear()
+        if operation.cleanup_errors:
+            operation.status = "partial"
+            operation.message = "任务已移除，" + operation.cleanup_errors[0]
+        elif not operation.cloud_synced:
+            operation.status = "partial"
+            if not operation.message:
+                operation.message = "本地任务已移除，云端同步尚未完成，请重试删除。"
+        else:
+            operation.status = "confirmed"
+            operation.message = ""
+        saved.deleted = operation.status == "confirmed"
 
     async def _merge(
         self, identity: LocalIdentity, errors: dict[str, str], db_valid: bool, live_valid: bool
@@ -417,29 +440,29 @@ class RunnerTasks:
             task.version = self.version
             task.operation = saved.operation
             operation = saved.operation
+            saved.paths = list(
+                dict.fromkeys(
+                    [*saved.paths, *task.paths, *([task.local_path] if task.local_path else [])]
+                )
+            )
+            action_lock = self.action_locks.get(tid)
             if (
                 operation
                 and operation.action == "delete"
-                and operation.status in ("pending", "submitted", "timeout", "partial", "failed")
+                and operation.status in ("submitted", "timeout", "partial", "failed")
+                and not (action_lock and action_lock.locked())
                 and db_valid
                 and live_valid
                 and (record is None or passive_history(record, operation))
                 and tid not in live_ids
             ):
-                # Deletion may settle after the HTTP deadline or a backend restart.
-                # A failed source must never count as an empty local inventory.
-                operation.local_history_retained = record is not None
-                operation.locally_removed = record is None
+                # Only the action itself can finalize an in-flight deletion. After timeout
+                # or restart, a fresh pair of snapshots allows one guarded cleanup pass.
                 if operation.cloud_synced:
-                    if operation.delete_files_requested or operation.cleanup_errors:
-                        operation.status = "partial"
-                        operation.message = "任务已移除，文件清理尚未完成，请重试删除。"
-                    else:
-                        operation.status = "confirmed"
-                        operation.message = ""
-                        saved.deleted = True
-                        saved.retired_record = record_fingerprint(record)
-                else:
+                    self.check_mutation_identity(identity)
+                    await self._finish_delete(saved, operation, record, delayed=True)
+                elif not operation.locally_removed:
+                    operation.locally_removed = True
                     operation.status = "partial"
                     operation.message = "本地任务已移除，云端同步尚未完成，请重试删除。"
             if operation and operation.status in ("submitted", "timeout") and not task.stale:
@@ -466,10 +489,18 @@ class RunnerTasks:
                 and saved.operation.action == "delete"
                 and (saved.operation.locally_removed or saved.operation.local_history_retained)
             )
-            if saved.deleted and (
+            if (
+                saved.deleted or (cleanup_retry and not (action_lock and action_lock.locked()))
+            ) and (
                 tid in live_ids
-                or (record is not None and record_fingerprint(record) != saved.retired_record)
+                or bool(record and record.get("DLTaskId"))
+                or (
+                    saved.deleted
+                    and record is not None
+                    and record_fingerprint(record) != saved.retired_record
+                )
             ):
+                cleanup_retry = False
                 saved.deleted = False
                 saved.retired_record = ""
                 saved.operation = DownloadOperation(
@@ -481,19 +512,20 @@ class RunnerTasks:
                 task.operation = saved.operation
             # Unmapped history is retired through the proxy only after live execution ends.
             task.capabilities = TaskCapabilities(
-                pause=running and controllable and task.status in ("running", "queued"),
-                resume=running and controllable and task.status == "paused",
-                retry=running and task.status == "error" and bool(task.url or task.cloud_file_id),
+                pause=running
+                and not cleanup_retry
+                and controllable
+                and task.status in ("running", "queued"),
+                resume=running and not cleanup_retry and controllable and task.status == "paused",
+                retry=running
+                and not cleanup_retry
+                and task.status == "error"
+                and bool(task.url or task.cloud_file_id),
                 delete=running and (controllable or cleanup_retry),
             )
             if not saved.deleted:
                 output.append(task)
             saved.task = task
-            saved.paths = list(
-                dict.fromkeys(
-                    [*saved.paths, *task.paths, *([task.local_path] if task.local_path else [])]
-                )
-            )
             self.history[tid] = saved
             fingerprint = (
                 task.model_dump_json(exclude={"version", "observed_at"})
@@ -554,12 +586,17 @@ class RunnerTasks:
     async def _save_operation(self, tid: str, operation: DownloadOperation) -> None:
         saved = self.history[tid]
         saved.operation = operation
+        saved.task.operation = operation
         assert self.identity is not None
         await asyncio.to_thread(self.repository.save, self.identity.key, saved)
         self.collected_at = 0.0
 
     async def action(
-        self, ids: list[str], action: Literal["pause", "resume", "delete"], remove: bool = False
+        self,
+        ids: list[str],
+        action: Literal["pause", "resume", "delete"],
+        remove: bool = False,
+        partial_files: list[str] | None = None,
     ) -> DownloadActionResponse:
         async with self.lock:
             await self.ensure_identity()
@@ -568,7 +605,7 @@ class RunnerTasks:
         for tid in dict.fromkeys(ids):
             async with self.action_locks.setdefault(tid, asyncio.Lock()):
                 try:
-                    result = await self._action(tid, action, remove)
+                    result = await self._action(tid, action, remove, partial_files)
                 except AppError as error:
                     result = DownloadActionResult(
                         task_id=tid, action=action, status="failed", message=error.message
@@ -581,15 +618,20 @@ class RunnerTasks:
             epoch=epoch,
         )
 
-    async def _action(self, tid: str, action: str, remove: bool) -> DownloadActionResult:
+    async def _action(
+        self, tid: str, action: str, remove: bool, partial_files: list[str] | None = None
+    ) -> DownloadActionResult:
         cfg = self.service.config
         task: DownloadTask | None = None
         operation = DownloadOperation(
-            action=action, status="pending", delete_files_requested=action == "delete" and remove
+            action=action,
+            status="pending",
+            delete_files_requested=action == "delete" and remove,
+            cleanup_status="pending" if action == "delete" and remove else "not_requested",
         )
         identity: LocalIdentity | None = None
         try:
-            async with asyncio.timeout(cfg.control_timeout_seconds):
+            async with asyncio.timeout(cfg.control_timeout_seconds) as deadline:
                 await self.collect(force=True)
                 identity = self.identity
                 assert identity is not None
@@ -628,12 +670,14 @@ class RunnerTasks:
                     operation.message = "当前任务无法执行此操作，请检查引擎状态和本地任务记录。"
                 else:
                     saved = self.history[tid]
-                    paths = list(saved.paths)
                     previous = saved.operation
                     removed_before = bool(
                         previous
                         and previous.action == "delete"
                         and (previous.locally_removed or previous.local_history_retained)
+                    )
+                    approved = set(partial_files or []) & set(
+                        previous.cleanup_candidates if previous and removed_before else []
                     )
                     operation.locally_removed = bool(previous and previous.locally_removed)
                     operation.local_history_retained = bool(
@@ -671,10 +715,19 @@ class RunnerTasks:
                             )
                         proxy_sent = True
                         operation.transport = "runner_proxy"
+                        if action == "delete":
+                            async with self.lock:
+                                self.check_mutation_identity(identity)
+                                await self._save_operation(tid, operation)
 
                     # Complete earlier collections before sending a mutation.
                     async with self.lock:
                         self.check_mutation_identity(identity)
+                        saved.cleanup_snapshot = (
+                            await asyncio.to_thread(capture_paths, saved.paths)
+                            if operation.delete_files_requested
+                            else {}
+                        )
                         await self._save_operation(tid, operation)
                     if not removed_before:
                         if use_touch:
@@ -740,7 +793,8 @@ class RunnerTasks:
                         )
                         if confirmed:
                             task = current or task
-                            operation.status = "confirmed"
+                            if action != "delete":
+                                operation.status = "confirmed"
                             operation.message = ""
                             operation.observed_status = task.status
                             operation.database_phase = (
@@ -761,6 +815,8 @@ class RunnerTasks:
                                 if cfg.delete_cloud_sync and not operation.cloud_synced:
                                     try:
                                         await proxy()
+                                        # Reobserve activity and competing paths after cloud I/O.
+                                        continue
                                     except AppError:
                                         operation.status, operation.message = (
                                             "partial",
@@ -771,31 +827,15 @@ class RunnerTasks:
                                         "partial",
                                         "本地任务已移除，云端记录保留，任务可能再次出现。",
                                     )
-                                if remove:
-                                    active_ids = observed_task_ids(self.live_raw) | {
-                                        str(row["TaskId"])
-                                        for row in (self.local.tasks if self.local else [])
-                                        if row.get("DLTaskId")
-                                    }
-                                    protected_paths = [
-                                        path
-                                        for other in active_ids - {tid}
-                                        if other in self.history
-                                        for path in self.history[other].paths
-                                    ]
-                                    operation.cleanup_errors = await asyncio.to_thread(
-                                        cleanup_paths,
-                                        paths,
-                                        self.service.download_dirs,
-                                        protected_paths,
+                                # Do not cancel a worker halfway through unlinking files.
+                                async with self.lock:
+                                    self.check_mutation_identity(identity)
+                                    if snapshot.version != self.version:
+                                        continue
+                                    deadline.reschedule(None)
+                                    await self._finish_delete(
+                                        saved, operation, record, delayed=False, approved=approved
                                     )
-                                    if operation.cleanup_errors:
-                                        operation.status, operation.message = (
-                                            "partial",
-                                            "任务已移除，部分文件未能清理，请重试删除。",
-                                        )
-                                self.history[tid].deleted = operation.status == "confirmed"
-                                self.history[tid].retired_record = record_fingerprint(record)
                             break
                         if (
                             cfg.local_control_fallback
@@ -806,11 +846,13 @@ class RunnerTasks:
                         await asyncio.sleep(0.1)
         except TimeoutError:
             operation.status = "partial" if operation.locally_removed else "timeout"
-            operation.message = (
-                "云端任务已移除，本地移除尚未确认，文件已保留。"
-                if action == "delete" and operation.cloud_synced and not operation.locally_removed
-                else "操作尚未完全确认，请稍后查看任务状态。"
-            )
+            operation.message = "操作尚未完全确认，请稍后查看任务状态。"
+            if action == "delete" and operation.cloud_synced:
+                operation.message = (
+                    "云端任务已移除，等待本地确认后检查并清理文件。"
+                    if operation.delete_files_requested
+                    else "云端任务已移除，本地移除尚未确认，文件已保留。"
+                )
         except AppError as error:
             operation.status = "not_found" if error.status == 404 else "failed"
             operation.message = error.message

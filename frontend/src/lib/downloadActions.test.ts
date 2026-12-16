@@ -32,3 +32,16 @@ describe('confirmed and refused operation feedback', () => {
     ] })).toEqual({ kind: 'error', text: '本地移除尚未确认，文件已保留。' })
   })
 })
+
+it('offers cleanup only for a removed task whose files were requested', async () => {
+  const { needsCleanup } = await import('./downloadActions')
+  const operation = {
+    action: 'delete', status: 'partial' as const, message: '', cloud_synced: true,
+    local_history_retained: true, delete_files_requested: true,
+  }
+  const item = { ...task('running'), operation }
+  expect(needsCleanup(item)).toBe(true)
+  expect(primaryAction(item)).toBeNull()
+  expect(needsCleanup({ ...item, operation: { ...operation, cloud_synced: false } })).toBe(false)
+  expect(needsCleanup({ ...item, operation: { ...operation, delete_files_requested: false } })).toBe(false)
+})

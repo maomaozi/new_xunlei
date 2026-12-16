@@ -21,10 +21,10 @@ from app.core.errors import AppError
 from app.repositories.account import StoredCredentials
 from app.schemas.xunlei import DriveFile, DriveTask
 from app.services.container import Container
+from app.services.engine.cleanup import cleanup_paths
 from app.services.engine.client import EngineClient
 from app.services.engine.local_db import LocalDatabaseError, LocalIdentity, LocalSnapshot
 from app.services.engine.process import EngineProcess
-from app.services.engine.tasks import cleanup_paths
 from app.services.engine.tokens import SECRET_FILE, SECRET_KEY
 
 
@@ -554,22 +554,16 @@ def test_delete_settles_after_timeout_and_history_reload(
     listed = client.get("/api/v1/downloads").json()
     saved = container.engine.tasks.history["late-delete"]
     assert saved.operation is not None and saved.operation.locally_removed
-    assert path.read_bytes() == b"downloaded"
-    if delete_files:
-        assert listed["summary"]["total"] == 1
-        assert saved.operation.status == "partial"
-        fake.retain_deleted = False
-        retried = client.post(
-            "/api/v1/downloads/delete", json={"ids": ["late-delete"], "delete_files": True}
-        ).json()
-        assert retried["ok"] and not path.exists()
-    else:
-        assert listed["tasks"] == [] and listed["summary"]["total"] == 0
-        assert saved.deleted and saved.operation.status == "confirmed"
-        assert client.get("/api/v1/downloads/late-delete").status_code == 404
-        assert client.get("/api/v1/downloads/live").json()["downloads"] == []
-        container.engine.tasks.identity = None
-        assert client.get("/api/v1/downloads").json()["tasks"] == []
+    assert path.exists() is not delete_files
+    assert saved.operation.cleanup_status == ("completed" if delete_files else "not_requested")
+    assert listed["tasks"] == [] and listed["summary"]["total"] == 0
+    assert saved.deleted and saved.operation.status == "confirmed"
+    assert not saved.operation.message and not saved.cleanup_snapshot
+    assert client.get("/api/v1/downloads/late-delete").status_code == 404
+    assert client.get("/api/v1/downloads/live").json()["downloads"] == []
+    container.engine.tasks.identity = None
+    assert client.get("/api/v1/downloads").json()["tasks"] == []
+    assert fake.deleted_batches == [["late-delete"]]
 
 
 @pytest.mark.parametrize("unavailable", ["database", "live"])
@@ -967,3 +961,115 @@ def test_live_failure_details_and_path_replace_stale_history(
     task = client.get("/api/v1/downloads/failure").json()
     assert task["status"] == "error" and task["error"] == "资源已失效"
     assert task["message"] == "资源不可用" and task["local_path"] == "/downloads/current"
+
+
+@pytest.mark.parametrize("changed", ["missing", "replaced", "active", "legacy"])
+def test_delayed_cleanup_checks_file_identity_and_fresh_owners(
+    client: TestClient, runner: tuple[FakeRunner, Container], changed: str
+) -> None:
+    fake, container = runner
+    fake.add("old", mapped=False)
+    fake.retain_deleted = True
+    container.settings.current.engine.local_control_fallback = True
+    root = Path(container.settings.current.engine.download_dir)
+    root.mkdir()
+    path = root / "movie.xltd"
+    path.write_bytes(b"original")
+    fake.disk["old"]["FullPath"] = str(root / "movie")
+    result = client.post(
+        "/api/v1/downloads/delete", json={"ids": ["old"], "delete_files": True}
+    ).json()["results"][0]
+    assert result["status"] == "timeout" and result["cleanup_status"] == "pending"
+    tasks = container.engine.tasks
+    fake.disk.clear()
+    fake.memory.clear()
+    if changed == "active":
+        fake.add("other")
+        fake.disk["other"]["FullPath"] = str(root / "movie")
+    elif changed == "replaced":
+        path.rename(root / "previous")
+        path.write_bytes(b"replacement")
+    else:
+        # Older rows have cleanup intent, but no file identity or separate cleanup status.
+        tasks.repository.db.execute(
+            """UPDATE runner_tasks SET cleanup_snapshot='{}',
+            operation=json_remove(operation, '$.cleanup_status')"""
+        )
+        if changed == "missing":
+            path.unlink()
+    tasks.identity = None
+    listed = client.get("/api/v1/downloads").json()
+    if changed == "missing":
+        assert listed["tasks"] == []
+    else:
+        op = next(row for row in listed["tasks"] if row["id"] == "old")["operation"]
+        assert op["status"] == "partial" and op["cleanup_status"] == "failed"
+        assert op["cleanup_errors"][0] in op["message"]
+        assert path.read_bytes() == (b"replacement" if changed == "replaced" else b"original")
+
+
+def test_review_only_empty_direct_partials_and_keep_unrelated_files(
+    client: TestClient, runner: tuple[FakeRunner, Container]
+) -> None:
+    fake, container = runner
+    fake.add("bt", mapped=False)
+    fake.retain_local_history = True
+    container.settings.current.engine.local_control_fallback = True
+    root = Path(container.settings.current.engine.download_dir)
+    folder = root / "bt"
+    folder.mkdir(parents=True)
+    fake.disk["bt"]["FullPath"] = str(folder)
+    fake.files = [{"TaskId": "bt", "RealPath": str(folder) + "/"}]
+    candidate = folder / "empty.xltd"
+    candidate.touch()
+    unrelated = folder / "other.xltd"
+    unrelated.write_bytes(b"keep")
+    outside = root / "outside.xltd"
+    outside.touch()
+    link = folder / "link.xltd"
+    link.symlink_to(outside)
+    data = {"ids": ["bt"], "delete_files": True, "partial_files": [str(candidate)]}
+    first = client.post("/api/v1/downloads/delete", json=data).json()["results"][0]
+    assert candidate.exists() and first["cleanup_candidates"] == [str(candidate)]
+    assert len(first["cleanup_errors"]) == 1
+    assert "已保留" in first["message"]
+    container.engine.tasks.identity = None
+    listed = client.get("/api/v1/downloads").json()["tasks"][0]["operation"]
+    assert listed["message"] == first["message"]
+    assert listed["cleanup_candidates"] == [str(candidate)]
+    data["partial_files"] = [str(candidate), str(link), str(outside), str(unrelated)]
+    second = client.post("/api/v1/downloads/delete", json=data).json()["results"][0]
+    assert second["status"] == "partial" and not second["cleanup_candidates"]
+    assert not candidate.exists() and link.is_symlink() and outside.exists()
+    assert unrelated.read_bytes() == b"keep"
+    assert client.post(
+        "/api/v1/downloads/delete", json={"ids": ["bt"], "delete_files": False}
+    ).json()["ok"]
+    assert client.get("/api/v1/downloads").json()["tasks"] == []
+    assert unrelated.exists() and fake.deleted_batches == [["bt"]]
+
+
+def test_normal_cleanup_never_persists_spurious_failure(
+    client: TestClient, runner: tuple[FakeRunner, Container], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.repositories.runner_tasks import SavedTask
+
+    fake, container = runner
+    fake.add("normal", mapped=False)
+    fake.retain_local_history = True
+    container.settings.current.engine.local_control_fallback = True
+    repo = container.engine.tasks.repository
+    save = repo.save
+    seen = []
+
+    def observe(instance: str, saved: SavedTask) -> None:
+        if saved.operation:
+            seen.append(saved.operation.status)
+        save(instance, saved)
+
+    monkeypatch.setattr(repo, "save", observe)
+    result = client.post(
+        "/api/v1/downloads/delete", json={"ids": ["normal"], "delete_files": True}
+    ).json()
+    assert result["ok"] and seen[-1] == "confirmed"
+    assert set(seen) == {"pending", "confirmed"}
